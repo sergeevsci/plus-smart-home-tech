@@ -1,9 +1,10 @@
-server:
-  port: ${COLLECTOR_HTTP_PORT:8080}
-
 spring:
   application:
     name: collector
+
+grpc:
+  server:
+    port: ${COLLECTOR_GRPC_PORT:59091}
 
 collector:
   kafka:

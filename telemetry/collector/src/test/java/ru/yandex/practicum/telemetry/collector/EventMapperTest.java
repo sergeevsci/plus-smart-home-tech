@@ -1,96 +1,171 @@
 package ru.yandex.practicum.telemetry.collector;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.Timestamp;
 import org.junit.jupiter.api.Test;
+import ru.yandex.practicum.grpc.telemetry.event.ActionTypeProto;
+import ru.yandex.practicum.grpc.telemetry.event.ClimateSensorProto;
+import ru.yandex.practicum.grpc.telemetry.event.ConditionOperationProto;
+import ru.yandex.practicum.grpc.telemetry.event.ConditionTypeProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceActionProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceAddedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceRemovedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceTypeProto;
+import ru.yandex.practicum.grpc.telemetry.event.HubEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.LightSensorProto;
+import ru.yandex.practicum.grpc.telemetry.event.MotionSensorProto;
+import ru.yandex.practicum.grpc.telemetry.event.ScenarioAddedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.ScenarioConditionProto;
+import ru.yandex.practicum.grpc.telemetry.event.ScenarioRemovedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.SensorEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.SwitchSensorProto;
+import ru.yandex.practicum.grpc.telemetry.event.TemperatureSensorProto;
+import ru.yandex.practicum.kafka.telemetry.event.ClimateSensorAvro;
 import ru.yandex.practicum.kafka.telemetry.event.DeviceActionAvro;
 import ru.yandex.practicum.kafka.telemetry.event.DeviceAddedEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.DeviceRemovedEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.HubEventAvro;
-import ru.yandex.practicum.kafka.telemetry.event.ClimateSensorAvro;
 import ru.yandex.practicum.kafka.telemetry.event.LightSensorAvro;
 import ru.yandex.practicum.kafka.telemetry.event.MotionSensorAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ScenarioAddedEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ScenarioConditionAvro;
+import ru.yandex.practicum.kafka.telemetry.event.ScenarioRemovedEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.SensorEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.SwitchSensorAvro;
 import ru.yandex.practicum.kafka.telemetry.event.TemperatureSensorAvro;
 import ru.yandex.practicum.telemetry.collector.mapper.HubEventMapper;
 import ru.yandex.practicum.telemetry.collector.mapper.SensorEventMapper;
-import ru.yandex.practicum.telemetry.collector.model.HubEvent;
-import ru.yandex.practicum.telemetry.collector.model.SensorEvent;
 
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class EventMapperTest {
-    private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+    private static final Timestamp TIMESTAMP = Timestamp.newBuilder()
+            .setSeconds(1722957084)
+            .setNanos(157_000_000)
+            .build();
+
+    private final SensorEventMapper sensorMapper = new SensorEventMapper();
+    private final HubEventMapper hubMapper = new HubEventMapper();
 
     @Test
-    void mapsSensorIdentityTimestampAndPayload() throws Exception {
-        SensorEvent input = json.readValue("""
-                {"id":"sensor.light.3","hubId":"hub-2","timestamp":"2024-08-06T15:11:24.157Z",
-                 "linkQuality":75,"luminosity":59,"type":"LIGHT_SENSOR_EVENT"}
-                """, SensorEvent.class);
+    void mapsSensorIdentityTimestampAndPayload() {
+        SensorEventProto input = sensorEventBuilder()
+                .setLightSensor(LightSensorProto.newBuilder()
+                        .setLinkQuality(75)
+                        .setLuminosity(59))
+                .build();
 
-        SensorEventAvro result = new SensorEventMapper().map(input);
+        SensorEventAvro result = sensorMapper.map(input);
 
-        assertThat(result.getId()).isEqualTo("sensor.light.3");
-        assertThat(result.getHubId()).isEqualTo("hub-2");
+        assertThat(result.getId()).isEqualTo("sensor-1");
+        assertThat(result.getHubId()).isEqualTo("hub-1");
         assertThat(result.getTimestamp()).isEqualTo(Instant.parse("2024-08-06T15:11:24.157Z"));
         assertThat(result.getPayload()).isInstanceOf(LightSensorAvro.class);
         assertThat(((LightSensorAvro) result.getPayload()).getLuminosity()).isEqualTo(59);
     }
 
     @Test
-    void mapsEverySensorPayloadType() throws Exception {
-        assertSensorPayload("LIGHT_SENSOR_EVENT", "\"linkQuality\":75,\"luminosity\":59", LightSensorAvro.class);
-        assertSensorPayload("TEMPERATURE_SENSOR_EVENT", "\"temperatureC\":21,\"temperatureF\":70", TemperatureSensorAvro.class);
-        assertSensorPayload("SWITCH_SENSOR_EVENT", "\"state\":true", SwitchSensorAvro.class);
-        assertSensorPayload("CLIMATE_SENSOR_EVENT", "\"temperatureC\":21,\"humidity\":45,\"co2Level\":500", ClimateSensorAvro.class);
-        assertSensorPayload("MOTION_SENSOR_EVENT", "\"linkQuality\":80,\"motion\":true,\"voltage\":220", MotionSensorAvro.class);
+    void mapsEverySensorPayloadType() {
+        assertThat(sensorMapper.map(sensorEventBuilder()
+                .setMotionSensor(MotionSensorProto.newBuilder()
+                        .setLinkQuality(80)
+                        .setMotion(true)
+                        .setVoltage(220))
+                .build()).getPayload()).isInstanceOf(MotionSensorAvro.class);
+
+        assertThat(sensorMapper.map(sensorEventBuilder()
+                .setTemperatureSensor(TemperatureSensorProto.newBuilder()
+                        .setTemperatureC(21)
+                        .setTemperatureF(70))
+                .build()).getPayload()).isInstanceOf(TemperatureSensorAvro.class);
+
+        assertThat(sensorMapper.map(sensorEventBuilder()
+                .setLightSensor(LightSensorProto.newBuilder()
+                        .setLinkQuality(75)
+                        .setLuminosity(59))
+                .build()).getPayload()).isInstanceOf(LightSensorAvro.class);
+
+        assertThat(sensorMapper.map(sensorEventBuilder()
+                .setClimateSensor(ClimateSensorProto.newBuilder()
+                        .setTemperatureC(21)
+                        .setHumidity(45)
+                        .setCo2Level(500))
+                .build()).getPayload()).isInstanceOf(ClimateSensorAvro.class);
+
+        assertThat(sensorMapper.map(sensorEventBuilder()
+                .setSwitchSensor(SwitchSensorProto.newBuilder().setState(true))
+                .build()).getPayload()).isInstanceOf(SwitchSensorAvro.class);
     }
 
     @Test
-    void mapsScenarioCollectionsIntegerAndNullableValues() throws Exception {
-        HubEvent input = json.readValue("""
-                {"hubId":"hub-1","timestamp":"2024-08-06T15:11:24.157Z","type":"SCENARIO_ADDED",
-                 "name":"night","conditions":[
-                   {"sensorId":"motion-1","type":"MOTION","operation":"EQUALS","value":1},
-                   {"sensorId":"light-1","type":"LUMINOSITY","operation":"LOWER_THAN","value":null}],
-                 "actions":[{"sensorId":"switch-1","type":"ACTIVATE","value":null}]}
-                """, HubEvent.class);
+    void mapsScenarioCollectionsAndOptionalValues() {
+        ScenarioConditionProto numericCondition = ScenarioConditionProto.newBuilder()
+                .setSensorId("motion-1")
+                .setType(ConditionTypeProto.MOTION)
+                .setOperation(ConditionOperationProto.EQUALS)
+                .setIntValue(1)
+                .build();
+        ScenarioConditionProto emptyCondition = ScenarioConditionProto.newBuilder()
+                .setSensorId("light-1")
+                .setType(ConditionTypeProto.LUMINOSITY)
+                .setOperation(ConditionOperationProto.LOWER_THAN)
+                .build();
+        DeviceActionProto action = DeviceActionProto.newBuilder()
+                .setSensorId("switch-1")
+                .setType(ActionTypeProto.ACTIVATE)
+                .build();
+        HubEventProto input = hubEventBuilder()
+                .setScenarioAdded(ScenarioAddedEventProto.newBuilder()
+                        .setName("night")
+                        .addCondition(numericCondition)
+                        .addCondition(emptyCondition)
+                        .addAction(action))
+                .build();
 
-        HubEventAvro result = new HubEventMapper().map(input);
+        HubEventAvro result = hubMapper.map(input);
         ScenarioAddedEventAvro payload = (ScenarioAddedEventAvro) result.getPayload();
-        ScenarioConditionAvro numericCondition = payload.getConditions().getFirst();
-        DeviceActionAvro action = payload.getActions().getFirst();
+        ScenarioConditionAvro mappedCondition = payload.getConditions().getFirst();
+        DeviceActionAvro mappedAction = payload.getActions().getFirst();
 
         assertThat(result.getHubId()).isEqualTo("hub-1");
         assertThat(result.getTimestamp()).isEqualTo(Instant.parse("2024-08-06T15:11:24.157Z"));
-        assertThat(numericCondition.getValue()).isEqualTo(1);
+        assertThat(mappedCondition.getValue()).isEqualTo(1);
         assertThat(payload.getConditions().get(1).getValue()).isNull();
-        assertThat(action.getValue()).isNull();
+        assertThat(mappedAction.getValue()).isNull();
     }
 
     @Test
-    void mapsEveryHubPayloadType() throws Exception {
-        assertHubPayload("DEVICE_ADDED", "\"id\":\"sensor-1\",\"deviceType\":\"LIGHT_SENSOR\"", DeviceAddedEventAvro.class);
-        assertHubPayload("DEVICE_REMOVED", "\"id\":\"sensor-1\"", DeviceRemovedEventAvro.class);
-        assertHubPayload("SCENARIO_ADDED", "\"name\":\"night\",\"conditions\":[],\"actions\":[]", ScenarioAddedEventAvro.class);
-        assertHubPayload("SCENARIO_REMOVED", "\"name\":\"night\"", ru.yandex.practicum.kafka.telemetry.event.ScenarioRemovedEventAvro.class);
+    void mapsEveryHubPayloadType() {
+        assertThat(hubMapper.map(hubEventBuilder()
+                .setDeviceAdded(DeviceAddedEventProto.newBuilder()
+                        .setId("sensor-1")
+                        .setType(DeviceTypeProto.LIGHT_SENSOR))
+                .build()).getPayload()).isInstanceOf(DeviceAddedEventAvro.class);
+
+        assertThat(hubMapper.map(hubEventBuilder()
+                .setDeviceRemoved(DeviceRemovedEventProto.newBuilder().setId("sensor-1"))
+                .build()).getPayload()).isInstanceOf(DeviceRemovedEventAvro.class);
+
+        assertThat(hubMapper.map(hubEventBuilder()
+                .setScenarioAdded(ScenarioAddedEventProto.newBuilder().setName("night"))
+                .build()).getPayload()).isInstanceOf(ScenarioAddedEventAvro.class);
+
+        assertThat(hubMapper.map(hubEventBuilder()
+                .setScenarioRemoved(ScenarioRemovedEventProto.newBuilder().setName("night"))
+                .build()).getPayload()).isInstanceOf(ScenarioRemovedEventAvro.class);
     }
 
-    private void assertSensorPayload(String type, String fields, Class<?> expectedPayload) throws Exception {
-        SensorEvent event = json.readValue("{\"id\":\"sensor-1\",\"hubId\":\"hub-1\","
-                + "\"timestamp\":\"2024-08-06T15:11:24.157Z\"," + fields + ",\"type\":\"" + type + "\"}",
-                SensorEvent.class);
-        assertThat(new SensorEventMapper().map(event).getPayload()).isInstanceOf(expectedPayload);
+    private SensorEventProto.Builder sensorEventBuilder() {
+        return SensorEventProto.newBuilder()
+                .setId("sensor-1")
+                .setHubId("hub-1")
+                .setTimestamp(TIMESTAMP);
     }
 
-    private void assertHubPayload(String type, String fields, Class<?> expectedPayload) throws Exception {
-        HubEvent event = json.readValue("{\"hubId\":\"hub-1\",\"timestamp\":\"2024-08-06T15:11:24.157Z\","
-                + fields + ",\"type\":\"" + type + "\"}", HubEvent.class);
-        assertThat(new HubEventMapper().map(event).getPayload()).isInstanceOf(expectedPayload);
+    private HubEventProto.Builder hubEventBuilder() {
+        return HubEventProto.newBuilder()
+                .setHubId("hub-1")
+                .setTimestamp(TIMESTAMP);
     }
 }

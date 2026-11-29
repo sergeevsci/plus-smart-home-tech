@@ -1,12 +1,14 @@
 package ru.yandex.practicum.telemetry.collector.service;
 
 import org.springframework.stereotype.Service;
+import ru.yandex.practicum.grpc.telemetry.event.HubEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.SensorEventProto;
+import ru.yandex.practicum.kafka.telemetry.event.HubEventAvro;
+import ru.yandex.practicum.kafka.telemetry.event.SensorEventAvro;
 import ru.yandex.practicum.telemetry.collector.kafka.EventPublisher;
 import ru.yandex.practicum.telemetry.collector.kafka.EventTopic;
 import ru.yandex.practicum.telemetry.collector.mapper.HubEventMapper;
 import ru.yandex.practicum.telemetry.collector.mapper.SensorEventMapper;
-import ru.yandex.practicum.telemetry.collector.model.HubEvent;
-import ru.yandex.practicum.telemetry.collector.model.SensorEvent;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -22,21 +24,25 @@ public class CollectorService {
         this.publisher = publisher;
     }
 
-    public CompletableFuture<Void> collectSensor(SensorEvent event) {
+    public CompletableFuture<Void> collectSensor(SensorEventProto event) {
+        SensorEventAvro avroEvent = sensorMapper.map(event);
+
         return publisher.publish(
                 EventTopic.SENSOR_EVENTS,
-                event.getHubId(),
-                event.getTimestamp(),
-                sensorMapper.map(event)
+                avroEvent.getHubId(),
+                avroEvent.getTimestamp(),
+                avroEvent
         );
     }
 
-    public CompletableFuture<Void> collectHub(HubEvent event) {
+    public CompletableFuture<Void> collectHub(HubEventProto event) {
+        HubEventAvro avroEvent = hubMapper.map(event);
+
         return publisher.publish(
                 EventTopic.HUB_EVENTS,
-                event.getHubId(),
-                event.getTimestamp(),
-                hubMapper.map(event)
+                avroEvent.getHubId(),
+                avroEvent.getTimestamp(),
+                avroEvent
         );
     }
 }
