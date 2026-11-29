@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: analyzer
+  main:
+    web-application-type: none
+  datasource:
+    url: ${ANALYZER_DB_URL:jdbc:postgresql://localhost:5432/telemetry_analyzer}
+    username: ${ANALYZER_DB_USER:dbuser}
+    password: ${ANALYZER_DB_PASSWORD:12345}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+grpc:
+  client:
+    hub-router:
+      address: ${HUB_ROUTER_GRPC_ADDRESS:static://localhost:59090}
+      enableKeepAlive: true
+      keepAliveWithoutCalls: true
+      negotiationType: plaintext
+
+analyzer:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    poll-timeout: ${KAFKA_ANALYZER_POLL_TIMEOUT:100ms}
+    consumers:
+      hubs-group-id: ${KAFKA_HUB_EVENTS_GROUP_ID:telemetry.analyzer.hubs}
+      snapshots-group-id: ${KAFKA_SNAPSHOTS_GROUP_ID:telemetry.analyzer.snapshots}
+    topics:
+      hubs: ${KAFKA_HUB_EVENTS_TOPIC:telemetry.hubs.v1}
+      snapshots: ${KAFKA_SNAPSHOTS_TOPIC:telemetry.snapshots.v1}
