@@ -44,6 +44,7 @@ services:
       POSTGRES_DB: telemetry_analyzer
     volumes:
       - ./docker/init-databases.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./telemetry/analyzer/src/main/resources/schema.sql:/docker-entrypoint-initdb.d/analyzer-schema.sql
     healthcheck:
       test: pg_isready -q -d $$POSTGRES_DB -U $$POSTGRES_USER
       timeout: 5s

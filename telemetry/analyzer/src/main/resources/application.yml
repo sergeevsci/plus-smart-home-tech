@@ -8,6 +8,10 @@ spring:
     username: ${ANALYZER_DB_USER:dbuser}
     password: ${ANALYZER_DB_PASSWORD:12345}
     driver-class-name: org.postgresql.Driver
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
   jpa:
     hibernate:
       ddl-auto: validate

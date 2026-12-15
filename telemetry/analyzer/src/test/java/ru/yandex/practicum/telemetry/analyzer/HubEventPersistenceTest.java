@@ -24,6 +24,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @DataJpaTest(properties = {
+        "spring.sql.init.mode=never",
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "spring.datasource.url=jdbc:h2:mem:analyzer;MODE=PostgreSQL;NON_KEYWORDS=VALUE",
         "spring.datasource.driver-class-name=org.h2.Driver",
