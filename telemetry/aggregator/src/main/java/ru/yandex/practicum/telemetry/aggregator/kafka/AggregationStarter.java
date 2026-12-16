@@ -20,7 +20,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
@@ -60,17 +59,15 @@ public class AggregationStarter {
                     );
                 }
 
+                if (!processedOffsets.isEmpty()) {
+                    producer.flush();
+                }
                 commitProcessedOffsets(processedOffsets);
             }
         } catch (WakeupException exception) {
             if (running.get()) {
                 log.error("Unexpected interruption of the Kafka consumer", exception);
             }
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            log.warn("Aggregation thread was interrupted");
-        } catch (ExecutionException exception) {
-            log.error("Failed to publish sensors snapshot", exception.getCause());
         } catch (RuntimeException exception) {
             log.error("Failed to process sensor events", exception);
         } finally {
@@ -86,8 +83,7 @@ public class AggregationStarter {
         }
     }
 
-    private void process(ConsumerRecord<String, SensorEventAvro> record)
-            throws ExecutionException, InterruptedException {
+    private void process(ConsumerRecord<String, SensorEventAvro> record) {
         Optional<SensorsSnapshotAvro> updatedSnapshot =
                 snapshotService.updateState(record.value());
 
@@ -103,7 +99,7 @@ public class AggregationStarter {
                 snapshot.getHubId(),
                 snapshot
         );
-        producer.send(snapshotRecord).get();
+        producer.send(snapshotRecord);
     }
 
     private void commitProcessedOffsets(

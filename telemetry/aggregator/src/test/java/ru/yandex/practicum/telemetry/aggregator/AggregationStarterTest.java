@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -73,7 +74,7 @@ class AggregationStarterTest {
         verify(consumer).subscribe(List.of("sensors-topic"));
         verify(producer).send(recordCaptor.capture());
         verify(consumer).commitSync(any(Map.class));
-        verify(producer).flush();
+        verify(producer, times(2)).flush();
         verify(consumer).close();
         verify(producer).close();
 
