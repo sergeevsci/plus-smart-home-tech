@@ -99,7 +99,15 @@ public class AggregationStarter {
                 snapshot.getHubId(),
                 snapshot
         );
-        producer.send(snapshotRecord);
+        try {
+            producer.send(snapshotRecord, (metadata, exception) -> {
+                if (exception != null) {
+                    log.error("Failed to publish sensors snapshot", exception);
+                }
+            });
+        } catch (RuntimeException exception) {
+            log.error("Failed to queue sensors snapshot", exception);
+        }
     }
 
     private void commitProcessedOffsets(

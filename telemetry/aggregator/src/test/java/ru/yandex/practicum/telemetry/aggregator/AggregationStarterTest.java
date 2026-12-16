@@ -72,7 +72,7 @@ class AggregationStarterTest {
         ArgumentCaptor<ProducerRecord<String, SensorsSnapshotAvro>> recordCaptor =
                 ArgumentCaptor.forClass(ProducerRecord.class);
         verify(consumer).subscribe(List.of("sensors-topic"));
-        verify(producer).send(recordCaptor.capture());
+        verify(producer).send(recordCaptor.capture(), any());
         verify(consumer).commitSync(any(Map.class));
         verify(producer, times(2)).flush();
         verify(consumer).close();
