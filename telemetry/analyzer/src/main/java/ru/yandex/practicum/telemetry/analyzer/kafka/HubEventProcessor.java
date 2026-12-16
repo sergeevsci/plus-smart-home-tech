@@ -11,28 +11,32 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.yandex.practicum.kafka.telemetry.event.HubEventAvro;
 import ru.yandex.practicum.telemetry.analyzer.config.AnalyzerKafkaProperties;
+import ru.yandex.practicum.telemetry.analyzer.config.KafkaConsumerFactory;
 import ru.yandex.practicum.telemetry.analyzer.service.HubEventService;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Component
 public class HubEventProcessor implements Runnable {
     private static final Logger log =
             LoggerFactory.getLogger(HubEventProcessor.class);
 
-    private final Consumer<String, HubEventAvro> consumer;
+    private final KafkaConsumerFactory consumerFactory;
     private final HubEventService hubEventService;
     private final AnalyzerKafkaProperties properties;
     private final AtomicBoolean running = new AtomicBoolean(true);
+    private final AtomicReference<Consumer<String, HubEventAvro>> consumer =
+            new AtomicReference<>();
 
     public HubEventProcessor(
-            Consumer<String, HubEventAvro> consumer,
+            KafkaConsumerFactory consumerFactory,
             HubEventService hubEventService,
             AnalyzerKafkaProperties properties) {
-        this.consumer = consumer;
+        this.consumerFactory = consumerFactory;
         this.hubEventService = hubEventService;
         this.properties = properties;
     }
@@ -40,18 +44,21 @@ public class HubEventProcessor implements Runnable {
     @Override
     public void run() {
         Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
+        Consumer<String, HubEventAvro> kafkaConsumer =
+                consumerFactory.createHubEventConsumer();
+        consumer.set(kafkaConsumer);
         try {
-            consumer.subscribe(List.of(properties.topics().hubs()));
+            kafkaConsumer.subscribe(List.of(properties.topics().hubs()));
             while (running.get()) {
                 for (ConsumerRecord<String, HubEventAvro> record
-                        : consumer.poll(properties.pollTimeout())) {
+                        : kafkaConsumer.poll(properties.pollTimeout())) {
                     hubEventService.process(record.value());
                     offsets.put(
                             new TopicPartition(record.topic(), record.partition()),
                             new OffsetAndMetadata(record.offset() + 1)
                     );
                 }
-                commit(offsets);
+                commit(kafkaConsumer, offsets);
             }
         } catch (WakeupException exception) {
             if (running.get()) {
@@ -61,31 +68,39 @@ public class HubEventProcessor implements Runnable {
             log.error("Failed to process hub event", exception);
         } finally {
             running.set(false);
-            close(offsets);
+            close(kafkaConsumer, offsets);
         }
     }
 
     @PreDestroy
     public void stop() {
         if (running.getAndSet(false)) {
-            consumer.wakeup();
+            Consumer<String, HubEventAvro> kafkaConsumer = consumer.get();
+            if (kafkaConsumer != null) {
+                kafkaConsumer.wakeup();
+            }
         }
     }
 
-    private void commit(Map<TopicPartition, OffsetAndMetadata> offsets) {
+    private void commit(
+            Consumer<String, HubEventAvro> kafkaConsumer,
+            Map<TopicPartition, OffsetAndMetadata> offsets) {
         if (!offsets.isEmpty()) {
-            consumer.commitSync(offsets);
+            kafkaConsumer.commitSync(offsets);
             offsets.clear();
         }
     }
 
-    private void close(Map<TopicPartition, OffsetAndMetadata> offsets) {
+    private void close(
+            Consumer<String, HubEventAvro> kafkaConsumer,
+            Map<TopicPartition, OffsetAndMetadata> offsets) {
         try {
-            commit(offsets);
+            commit(kafkaConsumer, offsets);
         } catch (RuntimeException exception) {
             log.error("Failed to commit hub event offsets during shutdown", exception);
         } finally {
-            consumer.close();
+            kafkaConsumer.close();
+            consumer.set(null);
         }
     }
 }
