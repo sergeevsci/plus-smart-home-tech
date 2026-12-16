@@ -16,11 +16,11 @@ public class SnapshotService {
     public Optional<SensorsSnapshotAvro> updateState(SensorEventAvro event) {
         SensorsSnapshotAvro snapshot = snapshots.computeIfAbsent(
                 event.getHubId(),
-                hubId -> new SensorsSnapshotAvro(
-                        hubId,
-                        event.getTimestamp(),
-                        new HashMap<>()
-                )
+                hubId -> SensorsSnapshotAvro.newBuilder()
+                        .setHubId(hubId)
+                        .setTimestamp(event.getTimestamp())
+                        .setSensorsState(new HashMap<>())
+                        .build()
         );
         SensorStateAvro oldState = snapshot.getSensorsState().get(event.getId());
 
