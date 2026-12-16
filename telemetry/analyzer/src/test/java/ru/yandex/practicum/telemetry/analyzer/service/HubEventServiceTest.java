@@ -66,10 +66,10 @@ class HubEventServiceTest {
         Sensor actionSensor = new Sensor("device-1", "hub-1");
         when(scenarioRepository.findByHubIdAndName("hub-1", "Warm floor"))
                 .thenReturn(Optional.empty());
-        when(sensorRepository.findByIdAndHubId("sensor-1", "hub-1"))
-                .thenReturn(Optional.of(conditionSensor));
-        when(sensorRepository.findByIdAndHubId("device-1", "hub-1"))
-                .thenReturn(Optional.of(actionSensor));
+        when(sensorRepository.findAllByIdsAndHubId(
+                org.mockito.ArgumentMatchers.anyCollection(),
+                org.mockito.ArgumentMatchers.eq("hub-1")))
+                .thenReturn(List.of(conditionSensor, actionSensor));
         ScenarioAddedEventAvro payload = new ScenarioAddedEventAvro(
                 "Warm floor",
                 List.of(new ScenarioConditionAvro(

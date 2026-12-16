@@ -18,6 +18,11 @@ import ru.yandex.practicum.telemetry.analyzer.repository.ScenarioConditionReposi
 import ru.yandex.practicum.telemetry.analyzer.repository.ScenarioRepository;
 import ru.yandex.practicum.telemetry.analyzer.repository.SensorRepository;
 
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
 @Service
 public class HubEventService {
     private final SensorRepository sensorRepository;
@@ -87,8 +92,20 @@ public class HubEventService {
         scenarioRepository.flush();
 
         Scenario scenario = new Scenario(hubId, event.getName());
+        Set<String> sensorIds = new HashSet<>();
+        event.getConditions().forEach(condition ->
+                sensorIds.add(condition.getSensorId()));
+        event.getActions().forEach(action ->
+                sensorIds.add(action.getSensorId()));
+        Map<String, Sensor> sensors = sensorRepository
+                .findAllByIdsAndHubId(sensorIds, hubId)
+                .stream()
+                .collect(HashMap::new, (map, sensor) ->
+                                map.put(sensor.getId(), sensor),
+                        HashMap::putAll);
+
         for (ScenarioConditionAvro source : event.getConditions()) {
-            Sensor sensor = sensor(hubId, source.getSensorId());
+            Sensor sensor = sensor(sensors, hubId, source.getSensorId());
             scenario.addCondition(
                     sensor,
                     new Condition(
@@ -99,7 +116,7 @@ public class HubEventService {
             );
         }
         for (DeviceActionAvro source : event.getActions()) {
-            Sensor sensor = sensor(hubId, source.getSensorId());
+            Sensor sensor = sensor(sensors, hubId, source.getSensorId());
             scenario.addAction(
                     sensor,
                     new Action(source.getType(), source.getValue())
@@ -115,11 +132,17 @@ public class HubEventService {
                 .ifPresent(scenarioRepository::delete);
     }
 
-    private Sensor sensor(String hubId, String sensorId) {
-        return sensorRepository.findByIdAndHubId(sensorId, hubId)
-                .orElseThrow(() -> new IllegalArgumentException(
+    private Sensor sensor(
+            Map<String, Sensor> sensors,
+            String hubId,
+            String sensorId) {
+        Sensor sensor = sensors.get(sensorId);
+        if (sensor == null) {
+            throw new IllegalArgumentException(
                         "Unknown sensor " + sensorId + " for hub " + hubId
-                ));
+            );
+        }
+        return sensor;
     }
 
     private int integerValue(Object value) {
