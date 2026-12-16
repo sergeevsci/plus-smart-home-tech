@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: aggregator
+  main:
+    web-application-type: none
+
+aggregator:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    poll-timeout: ${KAFKA_AGGREGATOR_POLL_TIMEOUT:100ms}
+    consumer:
+      group-id: ${KAFKA_AGGREGATOR_GROUP_ID:telemetry.aggregator}
+    topics:
+      sensors: ${KAFKA_SENSOR_EVENTS_TOPIC:telemetry.sensors.v1}
+      snapshots: ${KAFKA_SNAPSHOTS_TOPIC:telemetry.snapshots.v1}

@@ -1,6 +1,14 @@
 package ru.yandex.practicum.telemetry.collector.mapper;
 
+import com.google.protobuf.Timestamp;
 import org.springframework.stereotype.Component;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceActionProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceAddedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceRemovedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.HubEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.ScenarioAddedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.ScenarioConditionProto;
+import ru.yandex.practicum.grpc.telemetry.event.ScenarioRemovedEventProto;
 import ru.yandex.practicum.kafka.telemetry.event.ActionTypeAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ConditionOperationAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ConditionTypeAvro;
@@ -12,60 +20,69 @@ import ru.yandex.practicum.kafka.telemetry.event.HubEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ScenarioAddedEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ScenarioConditionAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ScenarioRemovedEventAvro;
-import ru.yandex.practicum.telemetry.collector.model.DeviceAction;
-import ru.yandex.practicum.telemetry.collector.model.DeviceAddedEvent;
-import ru.yandex.practicum.telemetry.collector.model.DeviceRemovedEvent;
-import ru.yandex.practicum.telemetry.collector.model.HubEvent;
-import ru.yandex.practicum.telemetry.collector.model.ScenarioAddedEvent;
-import ru.yandex.practicum.telemetry.collector.model.ScenarioCondition;
-import ru.yandex.practicum.telemetry.collector.model.ScenarioRemovedEvent;
+
+import java.time.Instant;
 
 @Component
 public class HubEventMapper {
-    public HubEventAvro map(HubEvent event) {
-        Object payload = switch (event.getType()) {
-            case DEVICE_ADDED -> mapDeviceAdded((DeviceAddedEvent) event);
-            case DEVICE_REMOVED -> mapDeviceRemoved((DeviceRemovedEvent) event);
-            case SCENARIO_ADDED -> mapScenarioAdded((ScenarioAddedEvent) event);
-            case SCENARIO_REMOVED -> mapScenarioRemoved((ScenarioRemovedEvent) event);
+    public HubEventAvro map(HubEventProto event) {
+        Object payload = switch (event.getPayloadCase()) {
+            case DEVICE_ADDED -> mapDeviceAdded(event.getDeviceAdded());
+            case DEVICE_REMOVED -> mapDeviceRemoved(event.getDeviceRemoved());
+            case SCENARIO_ADDED -> mapScenarioAdded(event.getScenarioAdded());
+            case SCENARIO_REMOVED -> mapScenarioRemoved(event.getScenarioRemoved());
+            case PAYLOAD_NOT_SET -> throw new IllegalArgumentException("Hub event payload is required");
         };
-        return new HubEventAvro(event.getHubId(), event.getTimestamp(), payload);
+
+        return new HubEventAvro(event.getHubId(), toInstant(event.getTimestamp()), payload);
     }
 
-    private DeviceAddedEventAvro mapDeviceAdded(DeviceAddedEvent event) {
-        return new DeviceAddedEventAvro(event.getId(), DeviceTypeAvro.valueOf(event.getDeviceType().name()));
+    private DeviceAddedEventAvro mapDeviceAdded(DeviceAddedEventProto event) {
+        return new DeviceAddedEventAvro(event.getId(), DeviceTypeAvro.valueOf(event.getType().name()));
     }
 
-    private DeviceRemovedEventAvro mapDeviceRemoved(DeviceRemovedEvent event) {
+    private DeviceRemovedEventAvro mapDeviceRemoved(DeviceRemovedEventProto event) {
         return new DeviceRemovedEventAvro(event.getId());
     }
 
-    private ScenarioAddedEventAvro mapScenarioAdded(ScenarioAddedEvent event) {
+    private ScenarioAddedEventAvro mapScenarioAdded(ScenarioAddedEventProto event) {
         return new ScenarioAddedEventAvro(
                 event.getName(),
-                event.getConditions().stream().map(this::mapCondition).toList(),
-                event.getActions().stream().map(this::mapAction).toList()
+                event.getConditionList().stream().map(this::mapCondition).toList(),
+                event.getActionList().stream().map(this::mapAction).toList()
         );
     }
 
-    private ScenarioConditionAvro mapCondition(ScenarioCondition condition) {
+    private ScenarioConditionAvro mapCondition(ScenarioConditionProto condition) {
         return new ScenarioConditionAvro(
                 condition.getSensorId(),
                 ConditionTypeAvro.valueOf(condition.getType().name()),
                 ConditionOperationAvro.valueOf(condition.getOperation().name()),
-                condition.getValue()
+                mapConditionValue(condition)
         );
     }
 
-    private DeviceActionAvro mapAction(DeviceAction action) {
+    private Object mapConditionValue(ScenarioConditionProto condition) {
+        return switch (condition.getValueCase()) {
+            case BOOL_VALUE -> condition.getBoolValue();
+            case INT_VALUE -> condition.getIntValue();
+            case VALUE_NOT_SET -> null;
+        };
+    }
+
+    private DeviceActionAvro mapAction(DeviceActionProto action) {
         return new DeviceActionAvro(
                 action.getSensorId(),
                 ActionTypeAvro.valueOf(action.getType().name()),
-                action.getValue()
+                action.hasValue() ? action.getValue() : null
         );
     }
 
-    private ScenarioRemovedEventAvro mapScenarioRemoved(ScenarioRemovedEvent event) {
+    private ScenarioRemovedEventAvro mapScenarioRemoved(ScenarioRemovedEventProto event) {
         return new ScenarioRemovedEventAvro(event.getName());
+    }
+
+    private Instant toInstant(Timestamp timestamp) {
+        return Instant.ofEpochSecond(timestamp.getSeconds(), timestamp.getNanos());
     }
 }
