@@ -1,7 +1,6 @@
 package ru.yandex.practicum.telemetry.analyzer.service;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import ru.yandex.practicum.kafka.telemetry.event.ClimateSensorAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ConditionOperationAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ConditionTypeAvro;
@@ -30,16 +29,17 @@ public class SnapshotAnalyzer {
         this.hubRouterClient = hubRouterClient;
     }
 
-    @Transactional(readOnly = true)
     public void analyze(SensorsSnapshotAvro snapshot) {
-        scenarioRepository.findByHubId(snapshot.getHubId()).stream()
+        var commands = scenarioRepository.findByHubId(snapshot.getHubId()).stream()
                 .filter(scenario -> matches(scenario, snapshot))
                 .flatMap(scenario -> scenario.getActions().stream()
                         .map(action -> new ScenarioActionCommand(
                                 scenario,
                                 action
-                        )))
-                .forEach(command -> hubRouterClient.send(
+                )))
+                .toList();
+
+        commands.forEach(command -> hubRouterClient.send(
                         command.scenario(),
                         command.action(),
                         snapshot.getTimestamp()
