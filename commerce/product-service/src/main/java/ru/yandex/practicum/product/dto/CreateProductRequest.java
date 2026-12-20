@@ -13,6 +13,7 @@ public record CreateProductRequest(
         String description,
 
         @NotNull(message = "Цена обязательна")
+        @Digits(integer = 26, fraction = 12)
         @DecimalMin(value = "0.01", message = "Цена должна быть больше нуля")
         BigDecimal price,
 
