@@ -3,7 +3,7 @@ server:
 
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/inventory_db
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:5432}/inventory_db
     username: ${POSTGRES_USER:dbuser}
     password: ${POSTGRES_PASSWORD:12345}
   jpa:
