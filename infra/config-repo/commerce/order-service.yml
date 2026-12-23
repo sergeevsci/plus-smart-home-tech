@@ -9,6 +9,8 @@ spring:
           default:
             connectTimeout: 2000
             readTimeout: 5000
+          inventory-service:
+            loggerLevel: basic
   datasource:
     url: jdbc:postgresql://localhost:${POSTGRES_PORT:5432}/order_db
     username: ${POSTGRES_USER:dbuser}
@@ -20,3 +22,7 @@ spring:
     hibernate:
       ddl-auto: update
     open-in-view: false
+
+logging:
+  level:
+    ru.yandex.practicum.order.feign.InventoryClient: DEBUG
