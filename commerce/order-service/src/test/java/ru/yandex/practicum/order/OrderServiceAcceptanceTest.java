@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.yandex.practicum.order.dto.CreateOrderRequest;
 import ru.yandex.practicum.order.dto.OrderItemRequest;
+import ru.yandex.practicum.order.exception.InventoryServiceUnavailableException;
 import ru.yandex.practicum.order.feign.InventoryClient;
 import ru.yandex.practicum.order.feign.InventoryClient.ReleaseRequest;
 import ru.yandex.practicum.order.feign.InventoryClient.ReserveRequest;
@@ -24,11 +25,14 @@ import ru.yandex.practicum.order.feign.ProductClient.ProductDto;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -155,17 +159,31 @@ class OrderServiceAcceptanceTest {
     }
 
     @Test
-    void shouldCompensateUnconfirmedReservationWhenWarehouseIsUnavailable() throws Exception {
+    void shouldSavePendingOrderAndCompensateWhenWarehouseIsUnavailable() throws Exception {
         when(products.getProductById(1L)).thenReturn(new ProductDto(1L, "Lamp", BigDecimal.TEN, true));
-        when(inventory.reserve(any())).thenThrow(mock(FeignException.ServiceUnavailable.class));
+        when(products.getProductById(2L)).thenReturn(new ProductDto(2L, "Plug", BigDecimal.TEN, true));
+        when(inventory.reserve(any())).thenAnswer(invocation -> {
+            ReserveRequest reserve = invocation.getArgument(0);
+            if (reserve.productId() == 2L) {
+                throw new InventoryServiceUnavailableException(2L, new TimeoutException());
+            }
+            return new ReserveResponse(true);
+        });
 
         MvcResult response = postJson("/api/orders", new CreateOrderRequest(
-                "Buyer", "stock-unavailable@example.com", List.of(new OrderItemRequest(1L, 1))));
+                "Buyer", "stock-unavailable@example.com",
+                List.of(new OrderItemRequest(1L, 1), new OrderItemRequest(2L, 1))));
 
-        assertThat(status(response)).isEqualTo(503);
-        ArgumentCaptor<ReserveRequest> reserve = ArgumentCaptor.forClass(ReserveRequest.class);
-        verify(inventory).reserve(reserve.capture());
-        verify(inventory).release(new ReleaseRequest(1L, reserve.getValue().reservationId()));
+        assertThat(status(response)).isEqualTo(201);
+        Map<String, Object> created = readMap(response);
+        assertThat(created).containsEntry("status", "PENDING_CONFIRMATION");
+        assertThat(asDecimal(created.get("totalPrice"))).isEqualByComparingTo("20");
+        var calls = inOrder(inventory);
+        ArgumentCaptor<ReserveRequest> reserves = ArgumentCaptor.forClass(ReserveRequest.class);
+        calls.verify(inventory, times(2)).reserve(reserves.capture());
+        for (ReserveRequest reserve : reserves.getAllValues().reversed()) {
+            calls.verify(inventory).release(new ReleaseRequest(reserve.productId(), reserve.reservationId()));
+        }
     }
 
     @Test

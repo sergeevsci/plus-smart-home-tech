@@ -43,6 +43,6 @@ public class OrderService {
                         item.getQuantity(), item.getPrice()))
                 .toList();
         return new OrderDto(order.getId(), order.getCustomerName(), order.getCustomerEmail(),
-                order.getStatus().name(), order.getTotalPrice(), null, order.getCreatedAt(), items);
+                order.getStatus().name(), order.getTotalPrice(), order.getStatusDetails(), order.getCreatedAt(), items);
     }
 }

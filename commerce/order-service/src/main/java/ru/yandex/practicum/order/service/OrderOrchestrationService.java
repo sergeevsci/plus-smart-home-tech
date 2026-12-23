@@ -9,8 +9,10 @@ import ru.yandex.practicum.order.dto.OrderDto;
 import ru.yandex.practicum.order.dto.OrderItemRequest;
 import ru.yandex.practicum.order.entity.Order;
 import ru.yandex.practicum.order.entity.OrderItem;
+import ru.yandex.practicum.order.exception.InventoryServiceUnavailableException;
 import ru.yandex.practicum.order.exception.OrderDependencyException;
 import ru.yandex.practicum.order.exception.OrderProcessingException;
+import ru.yandex.practicum.order.exception.ProductServiceUnavailableException;
 import ru.yandex.practicum.order.feign.InventoryClient;
 import ru.yandex.practicum.order.feign.InventoryClient.ReleaseRequest;
 import ru.yandex.practicum.order.feign.InventoryClient.ReserveRequest;
@@ -18,6 +20,7 @@ import ru.yandex.practicum.order.feign.InventoryClient.ReserveResponse;
 import ru.yandex.practicum.order.feign.ProductClient;
 import ru.yandex.practicum.order.feign.ProductClient.ProductDto;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,40 +47,71 @@ public class OrderOrchestrationService {
             if (quantity > Integer.MAX_VALUE) {
                 throw new OrderProcessingException("Слишком большое количество товара с id=" + productId);
             }
-            catalog.put(productId, getActiveProduct(productId));
+            try {
+                catalog.put(productId, getActiveProduct(productId));
+            } catch (ProductServiceUnavailableException e) {
+                // Проверяем остальные товары: известный бизнес-отказ должен остановить оформление.
+                log.debug("Данные товара {} нужно проверить вручную", productId, e);
+            }
         });
         List<OrderItem> items = request.items().stream()
-                .map(item -> {
-                    ProductDto product = catalog.get(item.productId());
-                    return new OrderItem(product.id(), product.name(), item.quantity(), product.price());
-                })
+                .map(item -> snapshot(item, catalog.get(item.productId())))
                 .toList();
+        if (catalog.size() < quantities.size()) {
+            return orders.saveOrder(Order.pendingConfirmation(request.customerName(), request.customerEmail(), items,
+                    "Каталог недоступен. Требуется ручная проверка данных товаров и остатков."));
+        }
+
         List<ReleaseRequest> releases = new ArrayList<>();
         try {
-            for (var entry : quantities.entrySet()) {
-                Long productId = entry.getKey();
-                UUID reservationId = UUID.randomUUID();
-                ReleaseRequest release = new ReleaseRequest(productId, reservationId);
-                // A timed-out reserve may have been applied, so keep its ID for compensation.
-                releases.add(release);
-                try {
-                    reserve(new ReserveRequest(productId, entry.getValue().intValue(), reservationId));
-                } catch (OrderProcessingException e) {
-                    releases.removeLast();
-                    throw e;
-                }
-            }
+            reserveAll(quantities, releases);
             return orders.saveOrder(new Order(request.customerName(), request.customerEmail(), items));
+        } catch (InventoryServiceUnavailableException e) {
+            compensate(releases);
+            return orders.saveOrder(Order.pendingConfirmation(request.customerName(), request.customerEmail(), items,
+                    "Резервирование на складе не подтверждено. Требуется ручная проверка остатков."));
         } catch (RuntimeException e) {
-            for (ReleaseRequest release : releases.reversed()) {
-                try {
-                    inventory.release(release);
-                } catch (RuntimeException releaseError) {
-                    log.error("Не удалось снять резерв {} для товара {}",
-                            release.reservationId(), release.productId(), releaseError);
-                }
-            }
+            compensate(releases);
             throw e;
+        }
+    }
+
+    private static OrderItem snapshot(OrderItemRequest item, ProductDto product) {
+        if (product == null) {
+            return new OrderItem(item.productId(), "Товар #%d (ожидает проверки)".formatted(item.productId()),
+                    item.quantity(), BigDecimal.ZERO);
+        }
+        return new OrderItem(product.id(), product.name(), item.quantity(), product.price());
+    }
+
+    private void reserveAll(Map<Long, Long> quantities, List<ReleaseRequest> releases) {
+        for (var entry : quantities.entrySet()) {
+            Long productId = entry.getKey();
+            UUID reservationId = UUID.randomUUID();
+            // Резерв мог пройти даже при таймауте, поэтому сохраняем его ID до вызова.
+            releases.add(new ReleaseRequest(productId, reservationId));
+            try {
+                reserve(new ReserveRequest(productId, entry.getValue().intValue(), reservationId));
+            } catch (OrderProcessingException e) {
+                releases.removeLast();
+                throw e;
+            } catch (InventoryServiceUnavailableException e) {
+                if (e.wasCallBlocked()) {
+                    releases.removeLast();
+                }
+                throw e;
+            }
+        }
+    }
+
+    private void compensate(List<ReleaseRequest> releases) {
+        for (ReleaseRequest release : releases.reversed()) {
+            try {
+                inventory.release(release);
+            } catch (RuntimeException releaseError) {
+                log.error("Не удалось снять резерв {} для товара {}",
+                        release.reservationId(), release.productId(), releaseError);
+            }
         }
     }
 
@@ -90,12 +124,14 @@ public class OrderOrchestrationService {
         } catch (FeignException e) {
             throw new OrderDependencyException("Не удалось получить данные товара из каталога", e);
         }
-        if (product == null || !productId.equals(product.id()) || product.active() == null
-                || product.name() == null || product.price() == null) {
+        if (product == null || !productId.equals(product.id()) || product.active() == null) {
             throw new OrderDependencyException("Каталог вернул неполные данные товара", null);
         }
         if (!product.active()) {
             throw new OrderProcessingException("Товар с id=%d снят с продажи".formatted(productId));
+        }
+        if (product.name() == null || product.price() == null) {
+            throw new OrderDependencyException("Каталог вернул неполные данные товара", null);
         }
         return product;
     }

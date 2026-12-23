@@ -29,7 +29,8 @@ public class Order {
 
     public enum Status {
         CREATED,
-        CONFIRMED
+        CONFIRMED,
+        PENDING_CONFIRMATION
     }
 
     @Id
@@ -46,6 +47,9 @@ public class Order {
     @Enumerated(EnumType.STRING)
     private Status status;
 
+    @Column(columnDefinition = "text")
+    private String statusDetails;
+
     @Column(nullable = false, precision = 58, scale = 12)
     private BigDecimal totalPrice;
 
@@ -57,9 +61,20 @@ public class Order {
     private List<OrderItem> items = new ArrayList<>();
 
     public Order(String customerName, String customerEmail, List<OrderItem> items) {
+        this(customerName, customerEmail, items, Status.CONFIRMED, null);
+    }
+
+    public static Order pendingConfirmation(String customerName, String customerEmail, List<OrderItem> items,
+                                            String statusDetails) {
+        return new Order(customerName, customerEmail, items, Status.PENDING_CONFIRMATION, statusDetails);
+    }
+
+    private Order(String customerName, String customerEmail, List<OrderItem> items, Status status,
+                  String statusDetails) {
         this.customerName = customerName;
         this.customerEmail = customerEmail;
-        this.status = Status.CONFIRMED;
+        this.status = status;
+        this.statusDetails = statusDetails;
         this.createdAt = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         this.totalPrice = items.stream().map(OrderItem::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
         for (OrderItem item : items) {
