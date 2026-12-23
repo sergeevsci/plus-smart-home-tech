@@ -38,8 +38,7 @@ public class StockReservation {
         return quantity == 0;
     }
 
-    public void releaseFrom(Inventory inventory) {
-        inventory.release(quantity);
-        quantity = 0;
+    public void release(int releasedQuantity) {
+        quantity -= releasedQuantity;
     }
 }

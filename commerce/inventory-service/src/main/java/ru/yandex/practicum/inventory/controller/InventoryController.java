@@ -54,8 +54,7 @@ public class InventoryController {
     }
 
     @PostMapping("/release")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void release(@Valid @RequestBody ReleaseRequest request) {
-        inventory.release(request);
+    public ReserveResponse release(@Valid @RequestBody ReleaseRequest request) {
+        return inventory.release(request);
     }
 }

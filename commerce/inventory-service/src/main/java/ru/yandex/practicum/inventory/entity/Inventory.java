@@ -58,9 +58,10 @@ public class Inventory {
         reservedQuantity += quantity;
     }
 
-    void release(int quantity) {
+    public void release(int quantity) {
         if (quantity > reservedQuantity) {
-            throw new IllegalStateException("Количество для снятия резерва превышает зарезервированный остаток");
+            throw new IllegalArgumentException("Нельзя снять резерв для товара " + productId
+                    + ": запрошено " + quantity + ", зарезервировано " + reservedQuantity);
         }
         reservedQuantity -= quantity;
     }
