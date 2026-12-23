@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import ru.yandex.practicum.order.dto.CreateOrderRequest;
 import ru.yandex.practicum.order.dto.OrderItemRequest;
 import ru.yandex.practicum.order.exception.InventoryServiceUnavailableException;
+import ru.yandex.practicum.order.exception.ProductServiceUnavailableException;
 import ru.yandex.practicum.order.feign.InventoryClient;
 import ru.yandex.practicum.order.feign.InventoryClient.ReleaseRequest;
 import ru.yandex.practicum.order.feign.InventoryClient.ReserveRequest;
@@ -184,6 +185,48 @@ class OrderServiceAcceptanceTest {
         for (ReserveRequest reserve : reserves.getAllValues().reversed()) {
             calls.verify(inventory).release(new ReleaseRequest(reserve.productId(), reserve.reservationId()));
         }
+    }
+
+    @Test
+    void shouldStoreKnownAndUnverifiedItemsWhenCatalogIsPartiallyUnavailable() throws Exception {
+        when(products.getProductById(1L)).thenReturn(new ProductDto(1L, "Lamp", BigDecimal.TEN, true));
+        when(products.getProductById(2L)).thenThrow(new ProductServiceUnavailableException(2L, new TimeoutException()));
+
+        MvcResult response = postJson("/api/orders", new CreateOrderRequest(
+                "Buyer", "catalog-unavailable@example.com",
+                List.of(new OrderItemRequest(1L, 1), new OrderItemRequest(2L, 3))));
+
+        assertThat(status(response)).isEqualTo(201);
+        Long orderId = asLong(readMap(response).get("id"));
+        Map<String, Object> stored = readMap(mvc.perform(get("/api/orders/{id}", orderId)).andReturn());
+        assertThat(stored).containsEntry("status", "PENDING_CONFIRMATION");
+        assertThat((String) stored.get("statusDetails")).contains("ручная проверка");
+        assertThat(asDecimal(stored.get("totalPrice"))).isEqualByComparingTo("10");
+        List<Map<String, Object>> items = (List<Map<String, Object>>) stored.get("items");
+        assertThat(items).hasSize(2);
+        assertThat(items.getFirst()).containsEntry("productName", "Lamp");
+        Map<String, Object> unverified = items.getLast();
+        assertThat(unverified).containsEntry("productName", "Товар #2 (ожидает проверки)")
+                .containsEntry("quantity", 3);
+        assertThat(asLong(unverified.get("productId"))).isEqualTo(2L);
+        assertThat(asDecimal(unverified.get("price"))).isEqualByComparingTo("0");
+        verifyNoInteractions(inventory);
+    }
+
+    @Test
+    void shouldRejectMissingProductEvenWhenAnotherCatalogCallFailed() throws Exception {
+        when(products.getProductById(1L)).thenThrow(new ProductServiceUnavailableException(1L, new TimeoutException()));
+        when(products.getProductById(2L)).thenThrow(mock(FeignException.NotFound.class));
+
+        MvcResult response = postJson("/api/orders", new CreateOrderRequest(
+                "Buyer", "missing-product@example.com",
+                List.of(new OrderItemRequest(1L, 1), new OrderItemRequest(2L, 1))));
+
+        assertThat(status(response)).isEqualTo(422);
+        assertThat(readMap(response)).containsEntry("message", "Товар с id=2 не найден");
+        assertThat(readList(mvc.perform(get("/api/orders/by-email")
+                .param("email", "missing-product@example.com")).andReturn())).isEmpty();
+        verifyNoInteractions(inventory);
     }
 
     @Test
