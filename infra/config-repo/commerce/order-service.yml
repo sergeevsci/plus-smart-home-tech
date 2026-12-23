@@ -13,6 +13,9 @@ spring:
     url: jdbc:postgresql://localhost:${POSTGRES_PORT:5432}/order_db
     username: ${POSTGRES_USER:dbuser}
     password: ${POSTGRES_PASSWORD:12345}
+  sql:
+    init:
+      mode: always
   jpa:
     hibernate:
       ddl-auto: update

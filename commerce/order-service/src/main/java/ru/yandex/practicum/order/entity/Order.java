@@ -28,7 +28,8 @@ import java.util.List;
 public class Order {
 
     public enum Status {
-        CREATED
+        CREATED,
+        CONFIRMED
     }
 
     @Id
@@ -58,7 +59,7 @@ public class Order {
     public Order(String customerName, String customerEmail, List<OrderItem> items) {
         this.customerName = customerName;
         this.customerEmail = customerEmail;
-        this.status = Status.CREATED;
+        this.status = Status.CONFIRMED;
         this.createdAt = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         this.totalPrice = items.stream().map(OrderItem::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
         for (OrderItem item : items) {

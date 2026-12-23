@@ -52,8 +52,6 @@ public class OrderOrchestrationService {
                     return new OrderItem(product.id(), product.name(), item.quantity(), product.price());
                 })
                 .toList();
-        Order order = new Order(request.customerName(), request.customerEmail(), items);
-
         List<ReleaseRequest> releases = new ArrayList<>();
         try {
             for (var entry : quantities.entrySet()) {
@@ -69,7 +67,7 @@ public class OrderOrchestrationService {
                     throw e;
                 }
             }
-            return orders.saveOrder(order);
+            return orders.saveOrder(new Order(request.customerName(), request.customerEmail(), items));
         } catch (RuntimeException e) {
             for (ReleaseRequest release : releases.reversed()) {
                 try {
