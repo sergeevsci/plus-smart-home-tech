@@ -117,9 +117,11 @@ class InventoryServiceAcceptanceTest {
         assertThat(status(postJson("/api/inventory/reserve", reserve))).isEqualTo(200);
         assertThat(readMap(postJson("/api/inventory/reserve", reserve))).containsEntry("availableQuantity", 3);
 
-        ReleaseRequest release = new ReleaseRequest(productId, reserve.reservationId());
-        assertThat(status(postJson("/api/inventory/release", release))).isEqualTo(204);
-        assertThat(status(postJson("/api/inventory/release", release))).isEqualTo(204);
+        ReleaseRequest release = new ReleaseRequest(productId, null, reserve.reservationId());
+        assertThat(readMap(postJson("/api/inventory/release", release)))
+                .containsEntry("success", true)
+                .containsEntry("availableQuantity", 7);
+        assertThat(status(postJson("/api/inventory/release", release))).isEqualTo(200);
         assertThat(readMap(postJson("/api/inventory/reserve", reserve)))
                 .containsEntry("success", false)
                 .containsEntry("availableQuantity", 7);
@@ -131,11 +133,45 @@ class InventoryServiceAcceptanceTest {
         UUID reservationId = UUID.randomUUID();
         postJson("/api/inventory", new UpdateInventoryRequest(productId, 5));
 
-        assertThat(status(postJson("/api/inventory/release", new ReleaseRequest(productId, reservationId))))
-                .isEqualTo(204);
+        assertThat(status(postJson("/api/inventory/release", new ReleaseRequest(productId, null, reservationId))))
+                .isEqualTo(200);
         assertThat(readMap(postJson("/api/inventory/reserve", new ReserveRequest(productId, 2, reservationId))))
                 .containsEntry("success", false)
                 .containsEntry("availableQuantity", 5);
+    }
+
+    @Test
+    void shouldReleaseByQuantityWithoutLeavingStaleTrackedStock() throws Exception {
+        long productId = 100_005L;
+        UUID reservationId = UUID.randomUUID();
+        postJson("/api/inventory", new UpdateInventoryRequest(productId, 10));
+        postJson("/api/inventory/reserve", new ReserveRequest(productId, 2));
+        postJson("/api/inventory/reserve", new ReserveRequest(productId, 4, reservationId));
+
+        MvcResult response = postJson("/api/inventory/release", Map.of("productId", productId, "quantity", 3));
+
+        assertThat(status(response)).isEqualTo(200);
+        assertThat(readMap(response)).containsEntry("success", true)
+                .containsEntry("availableQuantity", 7)
+                .containsKey("message");
+        assertThat(readMap(postJson("/api/inventory/release", new ReleaseRequest(productId, null, reservationId))))
+                .containsEntry("availableQuantity", 10);
+    }
+
+    @Test
+    void shouldRejectReleaseForMissingStockOrExcessiveQuantity() throws Exception {
+        long productId = 100_006L;
+        Map<String, Object> release = Map.of("productId", productId, "quantity", 3);
+        assertThat(status(postJson("/api/inventory/release", release))).isEqualTo(404);
+
+        postJson("/api/inventory", new UpdateInventoryRequest(productId, 10));
+        postJson("/api/inventory/reserve", new ReserveRequest(productId, 2));
+        MvcResult response = postJson("/api/inventory/release", release);
+
+        assertThat(status(response)).isEqualTo(400);
+        assertThat(readMap(response)).containsKey("message");
+        assertThat(readMap(mvc.perform(get("/api/inventory/{productId}", productId)).andReturn()))
+                .containsEntry("reservedQuantity", 2);
     }
 
     @Test

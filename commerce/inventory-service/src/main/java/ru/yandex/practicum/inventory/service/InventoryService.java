@@ -71,14 +71,49 @@ public class InventoryService {
     }
 
     @Transactional
-    public void release(ReleaseRequest request) {
+    public ReserveResponse release(ReleaseRequest request) {
+        if (request.reservationId() == null && request.quantity() == null) {
+            throw new IllegalArgumentException("Укажите количество или ID резерва");
+        }
         Inventory record = lockInventory(request.productId());
+        if (request.reservationId() == null) {
+            releaseQuantity(record, request.quantity());
+        } else {
+            releaseReservation(record, request);
+        }
+        return new ReserveResponse(true, record.getAvailableQuantity(), "Резерв снят");
+    }
+
+    private void releaseQuantity(Inventory record, int quantity) {
+        int reservedBefore = record.getReservedQuantity();
+        record.release(quantity);
+        List<StockReservation> active = reservations.findByProductIdAndQuantityGreaterThanOrderById(
+                record.getProductId(), 0);
+        int trackedQuantity = active.stream().mapToInt(StockReservation::getQuantity).sum();
+        // Release stock reserved without an ID first, then reconcile the remaining tracked reservations.
+        int remaining = quantity - (reservedBefore - trackedQuantity);
+        for (StockReservation reservation : active) {
+            if (remaining <= 0) {
+                break;
+            }
+            int released = Math.min(remaining, reservation.getQuantity());
+            reservation.release(released);
+            remaining -= released;
+        }
+    }
+
+    private void releaseReservation(Inventory record, ReleaseRequest request) {
         StockReservation reservation = findReservation(request.reservationId(), request.productId());
         if (reservation == null) {
             // Keep the cancellation if a reserve request arrives after its compensation.
             reservations.save(new StockReservation(request.reservationId(), request.productId(), 0));
         } else if (!reservation.isReleased()) {
-            reservation.releaseFrom(record);
+            int quantity = reservation.getQuantity();
+            if (request.quantity() != null && request.quantity() != quantity) {
+                throw new IllegalArgumentException("Количество для снятия должно совпадать с остатком резерва");
+            }
+            record.release(quantity);
+            reservation.release(quantity);
         }
     }
 
