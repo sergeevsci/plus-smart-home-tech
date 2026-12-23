@@ -9,10 +9,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import ru.yandex.practicum.inventory.dto.ReleaseRequest;
 import ru.yandex.practicum.inventory.dto.ReserveRequest;
 import ru.yandex.practicum.inventory.dto.UpdateInventoryRequest;
 
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -102,6 +104,38 @@ class InventoryServiceAcceptanceTest {
         assertThat(readMap(response))
                 .as("Ответ ошибки должен содержать понятное сообщение")
                 .containsKey("message");
+    }
+
+    @Test
+    void shouldReleaseOnlyItsOwnReservationAndAllowSafeRetries() throws Exception {
+        long productId = 100_003L;
+        postJson("/api/inventory", new UpdateInventoryRequest(productId, 10));
+        ReserveRequest otherReserve = new ReserveRequest(productId, 3, UUID.randomUUID());
+        ReserveRequest reserve = new ReserveRequest(productId, 4, UUID.randomUUID());
+
+        assertThat(status(postJson("/api/inventory/reserve", otherReserve))).isEqualTo(200);
+        assertThat(status(postJson("/api/inventory/reserve", reserve))).isEqualTo(200);
+        assertThat(readMap(postJson("/api/inventory/reserve", reserve))).containsEntry("availableQuantity", 3);
+
+        ReleaseRequest release = new ReleaseRequest(productId, reserve.reservationId());
+        assertThat(status(postJson("/api/inventory/release", release))).isEqualTo(204);
+        assertThat(status(postJson("/api/inventory/release", release))).isEqualTo(204);
+        assertThat(readMap(postJson("/api/inventory/reserve", reserve)))
+                .containsEntry("success", false)
+                .containsEntry("availableQuantity", 7);
+    }
+
+    @Test
+    void shouldNotApplyLateReservationAfterCompensation() throws Exception {
+        long productId = 100_004L;
+        UUID reservationId = UUID.randomUUID();
+        postJson("/api/inventory", new UpdateInventoryRequest(productId, 5));
+
+        assertThat(status(postJson("/api/inventory/release", new ReleaseRequest(productId, reservationId))))
+                .isEqualTo(204);
+        assertThat(readMap(postJson("/api/inventory/reserve", new ReserveRequest(productId, 2, reservationId))))
+                .containsEntry("success", false)
+                .containsEntry("availableQuantity", 5);
     }
 
     @Test

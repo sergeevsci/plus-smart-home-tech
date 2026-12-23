@@ -3,7 +3,6 @@ package ru.yandex.practicum.order.service;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.yandex.practicum.order.dto.CreateOrderRequest;
 import ru.yandex.practicum.order.dto.OrderDto;
 import ru.yandex.practicum.order.dto.OrderItemDto;
 import ru.yandex.practicum.order.entity.Order;
@@ -21,11 +20,8 @@ public class OrderService {
     private final OrderRepository orders;
 
     @Transactional
-    public OrderDto create(CreateOrderRequest request) {
-        List<OrderItem> items = request.items().stream()
-                .map(item -> new OrderItem(item.productId(), item.productName(), item.quantity(), item.price()))
-                .toList();
-        return toDto(orders.save(new Order(request.customerName(), request.customerEmail(), items)));
+    public OrderDto saveOrder(Order order) {
+        return toDto(orders.save(order));
     }
 
     public OrderDto getById(Long id) {

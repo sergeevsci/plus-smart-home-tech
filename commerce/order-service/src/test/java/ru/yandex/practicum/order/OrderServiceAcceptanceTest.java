@@ -2,21 +2,37 @@ package ru.yandex.practicum.order;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import feign.FeignException;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.yandex.practicum.order.dto.CreateOrderRequest;
 import ru.yandex.practicum.order.dto.OrderItemRequest;
+import ru.yandex.practicum.order.feign.InventoryClient;
+import ru.yandex.practicum.order.feign.InventoryClient.ReleaseRequest;
+import ru.yandex.practicum.order.feign.InventoryClient.ReserveRequest;
+import ru.yandex.practicum.order.feign.InventoryClient.ReserveResponse;
+import ru.yandex.practicum.order.feign.ProductClient;
+import ru.yandex.practicum.order.feign.ProductClient.ProductDto;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -31,14 +47,26 @@ class OrderServiceAcceptanceTest {
     @Autowired
     private ObjectMapper json;
 
+    @MockBean
+    private ProductClient products;
+
+    @MockBean
+    private InventoryClient inventory;
+
     @Test
     void shouldCreateOrderStoreProductSnapshotAndFindOrderByIdAndEmail() throws Exception {
+        when(products.getProductById(1L)).thenReturn(
+                new ProductDto(1L, "Acceptance Smart Lamp", new BigDecimal("3490.00"), true));
+        when(products.getProductById(2L)).thenReturn(
+                new ProductDto(2L, "Acceptance Smart Plug", new BigDecimal("1290.00"), true));
+        when(inventory.reserve(any())).thenReturn(new ReserveResponse(true));
         CreateOrderRequest request = new CreateOrderRequest(
                 "Acceptance Buyer",
                 "acceptance-buyer@example.com",
                 List.of(
-                        new OrderItemRequest(1L, "Acceptance Smart Lamp", 2, new BigDecimal("3490.00")),
-                        new OrderItemRequest(2L, "Acceptance Smart Plug", 1, new BigDecimal("1290.00"))
+                        new OrderItemRequest(1L, 1),
+                        new OrderItemRequest(2L, 1),
+                        new OrderItemRequest(1L, 1)
                 )
         );
 
@@ -56,14 +84,20 @@ class OrderServiceAcceptanceTest {
                 .as("На текущем этапе новый заказ должен сохраняться в статусе CREATED")
                 .isEqualTo("CREATED");
         assertThat(asDecimal(created.get("totalPrice")))
-                .as("order-service должен сам рассчитывать totalPrice по снимку товаров из запроса")
+                .as("order-service должен сам рассчитывать totalPrice по ценам каталога")
                 .isEqualByComparingTo("8270.00");
         assertThat((List<?>) created.get("items"))
                 .as("Заказ должен хранить позиции заказа")
-                .hasSize(2)
+                .hasSize(3)
                 .anySatisfy(item -> assertThat((Map<String, Object>) item)
-                        .as("Позиция заказа должна хранить снимок названия и цены товара из запроса")
+                        .as("Позиция заказа должна хранить снимок названия товара из каталога")
                         .containsEntry("productName", "Acceptance Smart Lamp"));
+
+        verify(products).getProductById(1L);
+        verify(products).getProductById(2L);
+        verify(inventory).reserve(argThat(reserve -> reserve.productId() == 1L && reserve.quantity() == 2));
+        verify(inventory).reserve(argThat(reserve -> reserve.productId() == 2L && reserve.quantity() == 1));
+        verifyNoMoreInteractions(inventory);
 
         MvcResult byIdResponse = mvc.perform(get("/api/orders/{id}", orderId)).andReturn();
 
@@ -85,6 +119,53 @@ class OrderServiceAcceptanceTest {
                 .as("Поиск заказов по email должен вернуть созданный заказ")
                 .anySatisfy(item -> assertThat(item)
                         .containsEntry("customerEmail", "acceptance-buyer@example.com"));
+    }
+
+    @Test
+    void shouldRejectInactiveProductBeforeReservingStock() throws Exception {
+        when(products.getProductById(1L)).thenReturn(new ProductDto(1L, "Lamp", BigDecimal.TEN, false));
+
+        MvcResult response = postJson("/api/orders", new CreateOrderRequest(
+                "Buyer", "inactive@example.com", List.of(new OrderItemRequest(1L, 1))));
+
+        assertThat(status(response)).isEqualTo(422);
+        assertThat(readMap(response)).containsEntry("message", "Товар с id=1 снят с продажи");
+        verifyNoInteractions(inventory);
+    }
+
+    @Test
+    void shouldReleaseFirstReservationAndNotSaveOrderWhenSecondProductIsOutOfStock() throws Exception {
+        when(products.getProductById(1L)).thenReturn(new ProductDto(1L, "Lamp", BigDecimal.TEN, true));
+        when(products.getProductById(2L)).thenReturn(new ProductDto(2L, "Plug", BigDecimal.TEN, true));
+        when(inventory.reserve(argThat(reserve -> reserve != null && reserve.productId() == 1L)))
+                .thenReturn(new ReserveResponse(true));
+        when(inventory.reserve(argThat(reserve -> reserve != null && reserve.productId() == 2L)))
+                .thenThrow(mock(FeignException.Conflict.class));
+
+        MvcResult response = postJson("/api/orders", new CreateOrderRequest(
+                "Buyer", "no-stock@example.com", List.of(new OrderItemRequest(1L, 1), new OrderItemRequest(2L, 1))));
+
+        assertThat(status(response)).isEqualTo(422);
+        ArgumentCaptor<ReleaseRequest> release = ArgumentCaptor.forClass(ReleaseRequest.class);
+        verify(inventory).release(release.capture());
+        assertThat(release.getValue().productId()).isEqualTo(1L);
+        verify(inventory).reserve(new ReserveRequest(1L, 1, release.getValue().reservationId()));
+        assertThat(readList(mvc.perform(get("/api/orders/by-email")
+                .param("email", "no-stock@example.com")).andReturn())).isEmpty();
+    }
+
+    @Test
+    void shouldCompensateUnconfirmedReservationWhenWarehouseIsUnavailable() throws Exception {
+        when(products.getProductById(1L)).thenReturn(new ProductDto(1L, "Lamp", BigDecimal.TEN, true));
+        when(inventory.reserve(any())).thenThrow(mock(FeignException.ServiceUnavailable.class));
+
+        MvcResult response = postJson("/api/orders", new CreateOrderRequest(
+                "Buyer", "stock-unavailable@example.com", List.of(new OrderItemRequest(1L, 1))));
+
+        assertThat(status(response)).isEqualTo(503);
+        ArgumentCaptor<ReserveRequest> reserve = ArgumentCaptor.forClass(ReserveRequest.class);
+        verify(inventory).reserve(reserve.capture());
+        verify(inventory).release(new ReleaseRequest(1L, reserve.getValue().reservationId()));
     }
 
     @Test
@@ -117,12 +198,12 @@ class OrderServiceAcceptanceTest {
     }
 
     private Map<String, Object> readMap(MvcResult result) throws Exception {
-        return json.readValue(result.getResponse().getContentAsString(), new TypeReference<>() {
+        return json.readValue(result.getResponse().getContentAsByteArray(), new TypeReference<>() {
         });
     }
 
     private List<Map<String, Object>> readList(MvcResult result) throws Exception {
-        return json.readValue(result.getResponse().getContentAsString(), new TypeReference<>() {
+        return json.readValue(result.getResponse().getContentAsByteArray(), new TypeReference<>() {
         });
     }
 

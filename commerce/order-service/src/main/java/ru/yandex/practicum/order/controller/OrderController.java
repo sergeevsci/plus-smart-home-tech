@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import ru.yandex.practicum.order.dto.CreateOrderRequest;
 import ru.yandex.practicum.order.dto.OrderDto;
+import ru.yandex.practicum.order.service.OrderOrchestrationService;
 import ru.yandex.practicum.order.service.OrderService;
 
 import java.util.List;
@@ -23,11 +24,12 @@ import java.util.List;
 public class OrderController {
 
     private final OrderService orders;
+    private final OrderOrchestrationService orderOrchestration;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public OrderDto create(@Valid @RequestBody CreateOrderRequest request) {
-        return orders.create(request);
+        return orderOrchestration.create(request);
     }
 
     @GetMapping("/{id}")

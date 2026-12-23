@@ -5,15 +5,19 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.yandex.practicum.inventory.dto.InventoryDto;
+import ru.yandex.practicum.inventory.dto.ReleaseRequest;
 import ru.yandex.practicum.inventory.dto.ReserveRequest;
 import ru.yandex.practicum.inventory.dto.ReserveResponse;
 import ru.yandex.practicum.inventory.dto.UpdateInventoryRequest;
 import ru.yandex.practicum.inventory.entity.Inventory;
+import ru.yandex.practicum.inventory.entity.StockReservation;
 import ru.yandex.practicum.inventory.exception.InventoryAlreadyExistsException;
 import ru.yandex.practicum.inventory.exception.NotFoundException;
 import ru.yandex.practicum.inventory.repository.InventoryRepository;
+import ru.yandex.practicum.inventory.repository.StockReservationRepository;
 
 import java.util.List;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -21,13 +25,14 @@ import java.util.List;
 public class InventoryService {
 
     private final InventoryRepository inventory;
+    private final StockReservationRepository reservations;
 
     public List<InventoryDto> getAll() {
         return inventory.findAll().stream().map(InventoryService::toDto).toList();
     }
 
     public InventoryDto getByProductId(Long productId) {
-        return toDto(findInventory(productId));
+        return toDto(inventory.findByProductId(productId).orElseThrow(() -> stockNotFound(productId)));
     }
 
     @Transactional
@@ -41,21 +46,56 @@ public class InventoryService {
 
     @Transactional
     public InventoryDto update(UpdateInventoryRequest request) {
-        Inventory record = findInventory(request.productId());
+        Inventory record = lockInventory(request.productId());
         record.updateQuantity(request.quantity());
         return toDto(record);
     }
 
     @Transactional
     public ReserveResponse reserve(ReserveRequest request) {
-        Inventory record = findInventory(request.productId());
-        record.reserve(request.quantity());
+        Inventory record = lockInventory(request.productId());
+        if (request.reservationId() == null) {
+            record.reserve(request.quantity());
+        } else {
+            StockReservation reservation = findReservation(request.reservationId(), request.productId());
+            if (reservation == null) {
+                record.reserve(request.quantity());
+                reservations.save(new StockReservation(request.reservationId(), request.productId(), request.quantity()));
+            } else if (reservation.isReleased()) {
+                return new ReserveResponse(false, record.getAvailableQuantity(), "Резерв уже отменён");
+            } else if (reservation.getQuantity() != request.quantity()) {
+                throw new IllegalArgumentException("Для резерва уже указано другое количество товара");
+            }
+        }
         return new ReserveResponse(true, record.getAvailableQuantity(), "Товар зарезервирован");
     }
 
-    private Inventory findInventory(Long productId) {
-        return inventory.findByProductId(productId)
-                .orElseThrow(() -> new NotFoundException("Складская запись не найдена для товара " + productId));
+    @Transactional
+    public void release(ReleaseRequest request) {
+        Inventory record = lockInventory(request.productId());
+        StockReservation reservation = findReservation(request.reservationId(), request.productId());
+        if (reservation == null) {
+            // Keep the cancellation if a reserve request arrives after its compensation.
+            reservations.save(new StockReservation(request.reservationId(), request.productId(), 0));
+        } else if (!reservation.isReleased()) {
+            reservation.releaseFrom(record);
+        }
+    }
+
+    private Inventory lockInventory(Long productId) {
+        return inventory.findForUpdateByProductId(productId).orElseThrow(() -> stockNotFound(productId));
+    }
+
+    private StockReservation findReservation(UUID reservationId, Long productId) {
+        StockReservation reservation = reservations.findById(reservationId).orElse(null);
+        if (reservation != null && !productId.equals(reservation.getProductId())) {
+            throw new IllegalArgumentException("Резерв относится к другому товару");
+        }
+        return reservation;
+    }
+
+    private static NotFoundException stockNotFound(Long productId) {
+        return new NotFoundException("Складская запись не найдена для товара " + productId);
     }
 
     private static InventoryDto toDto(Inventory record) {
