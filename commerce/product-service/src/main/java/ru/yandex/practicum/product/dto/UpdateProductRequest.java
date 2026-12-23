@@ -1,18 +1,22 @@
 package ru.yandex.practicum.product.dto;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 
 public record UpdateProductRequest(
 
         @Size(max = 255, message = "Название не может быть длиннее 255 символов")
+        @Pattern(regexp = "(?sU).*\\S.*", message = "Название товара не может быть пустым")
         String name,
 
         @Size(max = 2000, message = "Описание не может быть длиннее 2000 символов")
         String description,
 
         @DecimalMin(value = "0.01", message = "Цена должна быть больше нуля")
+        @Digits(integer = 26, fraction = 12)
         BigDecimal price,
 
         Long categoryId,
